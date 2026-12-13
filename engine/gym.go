@@ -1,4 +1,4 @@
-package bentrix
+package engine
 
 // The Gym: a client of Bentrix's own environment. Reset(seed) answers the observation and its info;
 // Step(action) the observation, the reward, terminated, truncated and the info - Gymnasium's shape.

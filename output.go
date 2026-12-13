@@ -3,7 +3,7 @@
 // checked here as Bentrix checks it (a value outside its declared range is refused in words, never clamped), put
 // through output_put; and the person's meaning (output_meaning: what a high and a low value mean, the thresholds)
 // set through output_meaning_set — never in a model's file. An output never names its arrival: Bentrix stamps put_ms.
-package mcp
+package bentrix
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"regexp"
 )
 
-// The twelve kinds, as the documents name them.
+// OutputKinds are the twelve kinds, as the documents name them.
 var OutputKinds = []string{"path", "scalar", "classes", "quantiles", "rank", "position", "weights", "event", "levels", "action", "text", "series"}
 
 // MeaningWords are the product's own words a meaning may use; no profit, win, earn or signal is one.
@@ -151,7 +151,10 @@ func Series(model, name, symbol string, anchorMs int64, names []string, steps ..
 func (o *Output) Steps(n int) *Output { o.Horizon = map[string]any{"steps": n}; return o }
 
 // BusinessDays sets the horizon in business days (a date-keyed output).
-func (o *Output) BusinessDays(n int) *Output { o.Horizon = map[string]any{"business_days": n}; return o }
+func (o *Output) BusinessDays(n int) *Output {
+	o.Horizon = map[string]any{"business_days": n}
+	return o
+}
 
 // Until holds the output until "levels" or "next_output".
 func (o *Output) Until(what string) *Output { o.Horizon = map[string]any{"until": what}; return o }

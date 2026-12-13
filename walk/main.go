@@ -11,7 +11,7 @@ import (
 	"os"
 	"strings"
 
-	"bentrix/bentrix"
+	"github.com/bentrixhq/bentrix-go/engine"
 )
 
 func check(held bool, what string) {
@@ -31,12 +31,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: walk <empty directory>")
 		os.Exit(2)
 	}
-	fmt.Println("bentrix", bentrix.Version())
-	ws, store, err := bentrix.MakeTape(os.Args[1])
+	fmt.Println("bentrix", engine.Version())
+	ws, store, err := engine.MakeTape(os.Args[1])
 	check(err == nil, fmt.Sprint(err))
-	local := must(bentrix.Open(ws, store))
+	local := must(engine.Open(ws, store))
 	defer local.Close()
-	_, err = bentrix.Open(ws, store)
+	_, err = engine.Open(ws, store)
 	check(err != nil, "a second session on the held workspace was not refused")
 	fmt.Println("a second session refused:", err)
 	state := must(local.Call("get_state", nil))
@@ -51,9 +51,9 @@ func main() {
 	check(len(positions) == 1 && positions[0].(map[string]any)["side"] == "buy", "the order did not fill")
 	_, err = local.Call("no_such_tool", nil)
 	check(err != nil && strings.Contains(err.Error(), "no_such_tool"), "a refusal did not say its tool")
-	check(bentrix.IntervalMs("H1") == 3600000, "H1 is not an hour")
+	check(engine.IntervalMs("H1") == 3600000, "H1 is not an hour")
 
-	env := must(bentrix.NewTradingEnv(local, bench, bentrix.EnvOptions{Interval: "H1", Window: 8, Episode: "window", EpisodeBars: 12}))
+	env := must(engine.NewTradingEnv(local, bench, engine.EnvOptions{Interval: "H1", Window: 8, Episode: "window", EpisodeBars: 12}))
 	seed := uint64(5)
 	obs, info, err := env.Reset(&seed)
 	check(err == nil && len(obs["market"].([]any)) == 8, "the observation is not shaped as declared")

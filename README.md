@@ -12,29 +12,54 @@ Go 1.24 or later, and Bentrix open on the same computer.
 
 ## Install
 
-The module is `bentrix`, package `bentrix/mcp`. Clone this repository beside your own module and point to it:
+The module is `github.com/bentrixhq/bentrix-go`, package `bentrix` - pure Go, no C toolchain:
 
 ```bash
-go mod init myagent
-go mod edit -require bentrix@v0.0.0 -replace bentrix=../bentrix-go
+go get github.com/bentrixhq/bentrix-go
 ```
 
 ## Connect
 
 ```go
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/bentrixhq/bentrix-go"
+)
+
 ctx := context.Background()
-b, err := mcp.Connect(ctx, "my-agent")
+b, err := bentrix.Connect(ctx, &bentrix.ConnectOptions{Name: "my-agent"})
 if err != nil {
 	log.Fatal(err)
 }
-state, err := b.Workspace.GetState(ctx, mcp.WorkspaceGetStateArgs{})
+state, err := b.Workspace.GetState(ctx, bentrix.WorkspaceGetStateArgs{})
+fmt.Println(state, err)
 ```
 
-Every tool is a method taking a context and one arguments struct named after the tool; an optional field is a pointer, set with `mcp.Ptr(value)`. A refusal is a `*mcp.ToolError` carrying Bentrix's own sentence.
+Every tool is a method taking a context and one arguments struct named after the tool; an optional field is a pointer, set with `bentrix.Ptr(value)`. A refusal is a `*bentrix.ToolError` carrying Bentrix's own sentence.
+
+`ConnectOptions.Key` - or `BENTRIX_AGENT_KEY` - presents a key made on this computer (Settings › Agents › Add an agent, or one made on your account page): the key is the bearer, nothing is paired and `local.secret` is not read. Keep a key in your own secret store, never in a repository; it is the whole of the agent's access, and Settings › Agents lists it, narrows it and revokes it.
+
+A key made on **another** computer (`bxr_...`, from that computer's Settings › Agents › Add an agent) goes through the engine library, `libbentrix`, which Bentrix's installer puts in its folder (`BENTRIX_FFI` names the file and `BENTRIX_FFI_DIR` its folder, if it is elsewhere): the library opens a sealed link to that computer and this client talks to it through a door on this one, so no application needs to run here. The same `key` argument and `BENTRIX_AGENT_KEY` carry it; the link ends with the process.
 
 ## The engine in your own process
 
-The `bentrix` package and its Gym (the in-process engine) run Bentrix's engine inside your program, with no window. The engine is Bentrix's own library, `libbentrix`, which Bentrix's installer puts in its folder (`%LOCALAPPDATA%\Programs\BENTRIX\libbentrix.dll` on Windows) and the binding finds there; `BENTRIX_FFI` (the file) or `BENTRIX_FFI_DIR` (its folder) names another. It runs for a computer signed in to Bentrix with Plus or Pro; with Free, connect to the running application as above.
+The `engine` package (`github.com/bentrixhq/bentrix-go/engine`) and its Gym run Bentrix's engine inside your program, with no window. The engine is Bentrix's own library, `libbentrix`, which Bentrix's installer puts in its folder (`%LOCALAPPDATA%\Programs\BENTRIX\libbentrix.dll` on Windows) and the binding finds there; `BENTRIX_FFI` (the file) or `BENTRIX_FFI_DIR` (its folder) names another. It runs for a computer signed in to Bentrix with Plus or Pro; with Free, connect to the running application as above.
+
+## Changes
+
+**0.3.906** - the Go client was made Go's own and a workbench answers records. None of these can be kept beside the old one (Go has no alias for an import path or a struct field), so each is a plain break:
+
+- The module is `github.com/bentrixhq/bentrix-go` (it was `bentrix`) and the client is its root package `bentrix` (it was `bentrix/mcp`), pure Go. The in-process engine moved to `github.com/bentrixhq/bentrix-go/engine` (it was `bentrix/bentrix`), so fetching the client needs no C toolchain.
+- Initialisms are capitals: `SL`, `TP`, `OK()`, `URI`, `ID` (they were `Sl`, `Tp`, `Ok()`, `Uri`, `Id`) in every argument struct, option, method and enumerated word.
+- `OpenBench(ctx, door, &bentrix.OpenOptions{...})` and `Connect(ctx, &bentrix.ConnectOptions{...})` take an options struct, nil for the defaults (they took `name string, raiseRefusals bool` and `name string`); `Connect` can now be given the agents folder.
+- A workbench answers records, where it answered `any`: `Positions(ctx)` is `[]BenchPosition`, `Orders` `[]BenchOrder`, `Deals` `[]BenchDeal`, `Events` `[]BenchEvent`, `Account` `*BenchAccount`, `Quote` `*BenchQuote` (nil where there is none yet), `Step` `*BenchCandle` (nil where the clock moves no further; it was a `map[string]any`) and `Bars` `[]BenchCandle` (it was the rows as `[]any`). A field the engine may leave out is a pointer; an enumerated word is a string type with a constant for each word (`SideBuy`, `DealReasonSL`). `Close` and `Modify` take a `BenchPosition` or a `BenchOrder` as well as a ticket. The prefix is the package's: `Position` and `Event` are already its output constructors.
+- The application's catalogue is on a new major line (5; it was 4), and a client refuses an application on another major line (`VerifyCatalogue`): install the module that matches the application. In the new line a few arguments of `marketwatch_set_view`, `settings_set` and `settings_get` that served a market view Bentrix no longer offers were removed; the methods this SDK generates follow, and the application refuses a removed argument.
+- Every doc comment starts with the name it documents.
+
+New: `ConnectOptions.Key` (and `bentrix.KeyOf`, `bentrix.KeyEnv`): a key is the bearer and nothing is paired, and a key for another computer (`bxr_...`) is carried by the engine library's link; `Connect` follows the account's agents folder when a signed-in Bentrix points at it (`CurrentAgentsDir`); the Scenario, Copy, Curriculum and Space builders.
 
 ## Documentation
 

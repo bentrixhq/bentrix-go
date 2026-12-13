@@ -1,4 +1,4 @@
-package mcp
+package bentrix
 
 import (
 	"context"
@@ -19,7 +19,7 @@ func (r *recorder) Call(_ context.Context, name string, args any) (any, error) {
 	return map[string]any{"ok": true}, nil
 }
 
-func unit() *[2]float64 { return &[2]float64{0, 1} }
+func unit() *[2]float64    { return &[2]float64{0, 1} }
 func f(x float64) *float64 { return &x }
 
 // Every kind's builder makes a document Bentrix reads: the twelve, pinned.

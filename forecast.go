@@ -3,7 +3,7 @@
 // range_bars — no interval, its rule in form.elements), put through forecast_put; and an evaluation's sheet waited
 // on: forecast_eval_make's answer is the run at once, or an ask the person answers in Bentrix's window, watched on
 // the bentrix://forecasts/eval event. A forecast never names its arrival: Bentrix stamps put_ms.
-package mcp
+package bentrix
 
 import (
 	"context"

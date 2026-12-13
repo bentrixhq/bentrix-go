@@ -1,4 +1,4 @@
-// Package mcp is Bentrix's MCP client for Go: this file by hand - the connection and everything that does
+// Package bentrix is Bentrix's client for Go (it speaks MCP): this file by hand - the connection and everything that does
 // not change when a capability is added - and generated.go from the capability catalogue. It speaks MCP
 // revision 2026-07-28 over Streamable HTTP with net/http: every request is its own POST carrying the
 // protocol version, the client's identity and its (empty) capabilities in _meta - the same wire as the
@@ -6,7 +6,7 @@
 //
 // Connect finds the running application through endpoint.json in Bentrix's agents folder, pairs with it
 // through local.secret under a name of this process, and connects with the token it gets.
-package mcp
+package bentrix
 
 import (
 	"bytes"
@@ -34,6 +34,8 @@ const (
 	ClientVersion   = "0.1.0"
 	EndpointFile    = "endpoint.json"
 	SecretFile      = "local.secret"
+	// PointerFile is where a signed-in Bentrix says, in the well-known folder, which folder holds its endpoint and secret.
+	PointerFile = "agents-folder.json"
 )
 
 // Error is a refusal or a failure, in Bentrix's own words.
@@ -111,7 +113,7 @@ var (
 	ErrJobFailed             = errors.New("the job failed")
 )
 
-// Ptr is a pointer to v: an optional argument given (mcp.Ptr(0.01)).
+// Ptr is a pointer to v: an optional argument given (bentrix.Ptr(0.01)).
 func Ptr[T any](v T) *T { return &v }
 
 // WatchOptions are an event stream's: After, the cursor to read since (empty: only what is new), and
@@ -374,9 +376,9 @@ func (c *Client) Call(ctx context.Context, name string, args any) (any, error) {
 		return nil, err
 	}
 	var res struct {
-		ResultType        string          `json:"resultType"`
-		IsError           bool            `json:"isError"`
-		Meta              struct {
+		ResultType string `json:"resultType"`
+		IsError    bool   `json:"isError"`
+		Meta       struct {
 			Machine string `json:"bentrix/machine"`
 		} `json:"_meta"`
 		StructuredContent json.RawMessage `json:"structuredContent"`
@@ -644,6 +646,29 @@ func AgentsDir() string {
 	return "bentrix-agents"
 }
 
+// CurrentAgentsDir is the agents folder of the running application: the folder its pointer names, else AgentsDir. A
+// signed-in Bentrix keeps endpoint.json and local.secret in the account's own folder and writes agents-folder.json
+// {folder, pid} (no secret) at the well-known folder; the pointer is followed only while its process lives and the
+// folder holds an endpoint file.
+func CurrentAgentsDir() string {
+	wellKnown := AgentsDir()
+	raw, err := os.ReadFile(filepath.Join(wellKnown, PointerFile))
+	if err != nil {
+		return wellKnown
+	}
+	var doc struct {
+		Folder string `json:"folder"`
+		Pid    *int   `json:"pid"`
+	}
+	if json.Unmarshal(raw, &doc) != nil || doc.Folder == "" || doc.Pid == nil || !alive(*doc.Pid) {
+		return wellKnown
+	}
+	if st, err := os.Stat(filepath.Join(doc.Folder, EndpointFile)); err != nil || !st.Mode().IsRegular() {
+		return wellKnown
+	}
+	return doc.Folder
+}
+
 // ReadEndpoint is the running application's URL, from its endpoint file.
 func ReadEndpoint(folder string) (string, error) {
 	file := filepath.Join(folder, EndpointFile)
@@ -721,16 +746,50 @@ func Pair(ctx context.Context, url, secret, name string) (string, error) {
 	return doc.Token, nil
 }
 
-// Discover finds the running application and gets a token. agentsFolder and name may be empty.
+// KeyEnv is the environment variable a key made on this computer is read from.
+const KeyEnv = "BENTRIX_AGENT_KEY"
+
+// KeyOf is the key to present, if there is one: explicit if it is not blank, else BENTRIX_AGENT_KEY. A key is the bearer itself: nothing is paired and local.secret is not read.
+func KeyOf(explicit string) string {
+	if k := strings.TrimSpace(explicit); k != "" {
+		return k
+	}
+	return strings.TrimSpace(os.Getenv(KeyEnv))
+}
+
+// IsRemoteKey reports whether a key is for an agent on another computer (bxr_...): the engine library carries it over a sealed link, and it is never presented as a bearer.
+func IsRemoteKey(key string) bool {
+	return strings.HasPrefix(strings.TrimSpace(key), "bxr_")
+}
+
+// LinkOpener opens the link of a key for another computer and answers the loopback address that is Bentrix's door for it and the bearer of this process alone to present there.
+// It is set by importing package engine (which holds the engine library, the one thing that can carry the link): this package stays free of cgo.
+var LinkOpener func(key string) (url, token string, err error)
+
+func openLink(key string) (string, string, error) {
+	if LinkOpener == nil {
+		return "", "", errors.New("a key for another computer is carried by Bentrix's engine library: import github.com/bentrixhq/bentrix-go/engine")
+	}
+	return LinkOpener(strings.TrimSpace(key))
+}
+
+// Discover finds the running application and gets a token. agentsFolder and name may be empty. With BENTRIX_AGENT_KEY set the key is the token and nothing is paired.
+// A key for another computer (bxr_...) is opened as a link by the engine package, and the answer is that link's loopback door.
 func Discover(ctx context.Context, agentsFolder, name string) (url, token string, err error) {
+	if key := KeyOf(""); IsRemoteKey(key) {
+		return openLink(key)
+	}
 	if agentsFolder == "" {
-		agentsFolder = AgentsDir()
+		agentsFolder = CurrentAgentsDir()
 	}
 	if name == "" {
 		name = DefaultName()
 	}
 	if url, err = ReadEndpoint(agentsFolder); err != nil {
 		return "", "", err
+	}
+	if key := KeyOf(""); key != "" {
+		return url, key, nil
 	}
 	secret, err := ReadSecret(agentsFolder)
 	if err != nil {
@@ -740,9 +799,43 @@ func Discover(ctx context.Context, agentsFolder, name string) (url, token string
 	return url, token, err
 }
 
-// Connect finds the running application, pairs under name (empty: DefaultName) and connects.
-func Connect(ctx context.Context, name string) (*Bentrix, error) {
-	url, token, err := Discover(ctx, "", name)
+// ConnectOptions are Connect's optional arguments; a nil *ConnectOptions is all of them left out.
+type ConnectOptions struct {
+	// Name is how this program is named in Bentrix's Agents settings; empty is DefaultName.
+	Name string
+	// AgentsFolder is the folder Bentrix writes its endpoint and secret in; empty is the current user's.
+	AgentsFolder string
+	// Key is a key made on this computer (Settings > Agents > Add an agent), presented as the bearer: nothing is paired and local.secret is not read. Empty is BENTRIX_AGENT_KEY, else
+	// a pairing. A key for another computer (bxr_...) is carried over a sealed link by package engine (import it), through BENTRIX_AGENT_HOST when set, else the relay.
+	// Keep a key in your own secret store, never in a repository.
+	Key string
+}
+
+// Connect finds the running application, pairs and connects.
+func Connect(ctx context.Context, opts *ConnectOptions) (*Bentrix, error) {
+	var o ConnectOptions
+	if opts != nil {
+		o = *opts
+	}
+	if key := KeyOf(o.Key); IsRemoteKey(key) {
+		url, token, err := openLink(key)
+		if err != nil {
+			return nil, err
+		}
+		return New(url, token), nil
+	}
+	if key := KeyOf(o.Key); key != "" {
+		folder := o.AgentsFolder
+		if folder == "" {
+			folder = CurrentAgentsDir()
+		}
+		url, err := ReadEndpoint(folder)
+		if err != nil {
+			return nil, err
+		}
+		return New(url, key), nil
+	}
+	url, token, err := Discover(ctx, o.AgentsFolder, o.Name)
 	if err != nil {
 		return nil, err
 	}

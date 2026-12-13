@@ -1,10 +1,10 @@
-// Package bentrix is Bentrix's engine in your own Go process, through its C ABI
+// Package engine is Bentrix's engine in your own Go process, through its C ABI
 // (crates/bentrix-ffi/include/bentrix.h), and its Gym - a client of Bentrix's own environment
 // (env_make, env_reset, env_step), the one every language reaches.
 //
 // Build with the library's folder on the linker's path: CGO_LDFLAGS="-L<dir>" and, at run time,
 // LD_LIBRARY_PATH (or the system's equivalent). A Local is used from one goroutine at a time.
-package bentrix
+package engine
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../include -I${SRCDIR}/../../../crates/bentrix-ffi/include
@@ -19,7 +19,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"unsafe"
+
+	"github.com/bentrixhq/bentrix-go"
 )
 
 // Error is a refusal or a failure, in Bentrix's own words.
@@ -37,6 +40,45 @@ func take(p *C.char) (string, error) {
 	}
 	defer C.bx_free(p)
 	return C.GoString(p), nil
+}
+
+var linkMu sync.Mutex
+var links = map[uint64]struct{}{}
+
+func init() { bentrix.LinkOpener = LinkOpen }
+
+// LinkOpen opens the link of a key for another computer (bxr_...) through the engine library: the loopback address that is Bentrix's MCP door as that key's row, and the
+// bearer of this process alone to present to it. The link is dialled at the first request, through BENTRIX_AGENT_HOST when it is set, else the relay. Importing this package
+// makes bentrix.Connect carry such keys; LinkClose lets a door go.
+func LinkOpen(key string) (url, token string, err error) {
+	k := cstr(key)
+	defer C.free(unsafe.Pointer(k))
+	said, err := take(C.bx_link_open(k, nil))
+	if err != nil {
+		return "", "", err
+	}
+	var d struct {
+		ID    uint64 `json:"id"`
+		URL   string `json:"url"`
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal([]byte(said), &d); err != nil {
+		return "", "", err
+	}
+	linkMu.Lock()
+	links[d.ID] = struct{}{}
+	linkMu.Unlock()
+	return d.URL, d.Token, nil
+}
+
+// LinkClose lets go of every door LinkOpen opened.
+func LinkClose() {
+	linkMu.Lock()
+	defer linkMu.Unlock()
+	for id := range links {
+		C.bx_link_close(C.uint64_t(id))
+		delete(links, id)
+	}
 }
 
 // Local is an embedded Bentrix over a workspace and its recordings.

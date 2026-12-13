@@ -106,9 +106,29 @@ int bx_restore(BxSession *s, const char *bench, uint64_t id, int64_t *reached);
 /* Whether a workspace (the person's own when NULL) is held by another process, as JSON (bx_free). */
 char *bx_workspace_held(const char *workspace);
 
+/* The link of an agent on another computer: key is the text of a key for another computer (bxr_...), host is host:port of Bentrix's door on its network, or NULL for BENTRIX_AGENT_HOST when set,
+ * else the relay. JSON (bx_free): {"id", "url", "token"} - a loopback address that is Bentrix's MCP door as that key's row, and the bearer of this process alone to present to it; the link
+ * is made at the first request. NULL with the sentence when the key does not read. */
+char *bx_link_open(const char *key, const char *host);
+/* Close the door bx_link_open answered by its id. 0 for done, -1 for a number this process does not hold. */
+int bx_link_close(uint64_t id);
+
 /* A tape of the markets named ([[symbol, scale], ...], the first the main one) over first..last (YYYY-MM-DD):
    its workspace and store paths in the out-pointers (bx_free each). */
 int bx_make_markets(const char *directory, const char *first, const char *last, const char *markets_json, char **workspace_out, char **store_out);
+
+/* A generated market's days as arrays, with no workbench: recipe (a recipe's or a scenario's text), days calendar days
+   from first (YYYY-MM-DD); one buffer - four bytes of its JSON's length, the JSON (the market, its identity, each day's
+   name, count of ticks and truth), then each tick as 48 bytes (time, bid, ask, last, volume, flags, little-endian) -
+   its length in len, freed by bx_free_bytes. NULL with the refusal; its kind "package" where generated markets are not
+   the account's. */
+uint8_t *bx_generate(BxSession *s, const char *recipe, const char *first, uint32_t days, size_t *len);
+
+/* A buffer bx_generate answered, freed. */
+void bx_free_bytes(uint8_t *p, size_t len);
+
+/* The market generator's golden answer as this library computes it (bx_free). */
+char *bx_synth_golden(void);
 
 #ifdef __cplusplus
 }
