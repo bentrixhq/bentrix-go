@@ -1790,13 +1790,13 @@ type ScenarioRange struct {
 	Yield string
 	// Hold: probabilistic: the chance a test holds. 0 to 1; 0.9 when absent. Named stops: weak 0.5, firm 0.9, unbroken 1.
 	Hold *float64
-	// Asymmetry: above 0 the ceiling holds less and the floor more (by that share of what is left), below 0 the other way. -1 to 1; 0 when absent.
+	// Asymmetry: probabilistic: above 0 the ceiling holds less and the floor more (by that share of what is left), below 0 the other way. -1 to 1; 0 when absent.
 	Asymmetry *float64
-	// Tests: exhaustion: a boundary breaks at this test at the latest, its hold falling to it; 0 never wears. 0 to 100; 0 when absent.
+	// Tests: probabilistic: exhaustion, a boundary breaks at this test at the latest, its hold falling to it; 0 never wears. 0 to 100; 0 when absent.
 	Tests *float64
-	// FalseBreak: the chance a test that holds first goes beyond — a false break. 0 to 1; 0.3 when absent.
+	// FalseBreak: probabilistic: the chance a test that holds first goes beyond — a false break. 0 to 1; 0.3 when absent.
 	FalseBreak *float64
-	// Penetration: a false break's mean depth beyond the boundary, a share of the height (of the height). 0 to 2; 0.2 when absent.
+	// Penetration: probabilistic: a false break's mean depth beyond the boundary, a share of the height (of the height). 0 to 2; 0.2 when absent.
 	Penetration *float64
 	// End: which side may break: either, the ceiling only (breakout), the floor only (breakdown). One of either, breakout, breakdown; either when absent.
 	End string

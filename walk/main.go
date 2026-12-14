@@ -1,8 +1,12 @@
+//go:build engine
+
 // The Go binding's walk on the CI tape: the engine (a second session refused, thirty hours advanced, a
 // market order filled, the book read, a refusal in its words) and the Gym episode every binding runs,
 // printed as JSON for sdk/python/tests/test_crosslang.py.
 //
-//	CGO_LDFLAGS=-L<dir> go run ./walk <empty directory>
+//	CGO_LDFLAGS=-L<dir> go run -tags engine ./walk <empty directory>
+//
+// Built only with the tag `engine` (it links libbentrix): a plain `go build ./...` leaves this program out.
 package main
 
 import (

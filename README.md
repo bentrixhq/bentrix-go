@@ -48,6 +48,8 @@ A key made on **another** computer (`bxr_...`, from that computer's Settings ›
 
 The `engine` package (`github.com/bentrixhq/bentrix-go/engine`) and its Gym run Bentrix's engine inside your program, with no window. The engine is Bentrix's own library, `libbentrix`, which Bentrix's installer puts in its folder (`%LOCALAPPDATA%\Programs\BENTRIX\libbentrix.dll` on Windows) and the binding finds there; `BENTRIX_FFI` (the file) or `BENTRIX_FFI_DIR` (its folder) names another. It runs for a computer signed in to Bentrix with Plus or Pro; with Free, connect to the running application as above.
 
+Two example programs, `walk` and `mcpbench`, link `libbentrix` when they are built, so `go build ./...` leaves them out; build or run one with its tag and the library's folder: `CGO_LDFLAGS=-L<folder> go run -tags engine ./walk <empty directory>`.
+
 ## Changes
 
 **0.3.906** - the Go client was made Go's own and a workbench answers records. None of these can be kept beside the old one (Go has no alias for an import path or a struct field), so each is a plain break:

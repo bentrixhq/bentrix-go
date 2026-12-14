@@ -1,10 +1,14 @@
+//go:build engine
+
 // The Go Bench's walk against a running Bentrix (bentrix --serve over a practice tape): the common tasks - a refusal
 // read as an answer, a step, a buy with a stop and a target, a modify, a part closed, CloseAll, the account and the
 // deals - through bench.go, the layer generated from the Bench table. What it saw is printed as JSON for
 // sdk/python/tests/test_bench.py, which holds it to the engine's own walk over the same tape.
 //
-//	LOCALAPPDATA=<the serve's> go run ./mcpbench                  (a running Bentrix)
-//	BENTRIX_PRACTICE=<a practice folder> go run ./mcpbench        (the engine in this process: its ws and store)
+//	LOCALAPPDATA=<the serve's> go run -tags engine ./mcpbench                  (a running Bentrix)
+//	BENTRIX_PRACTICE=<a practice folder> go run -tags engine ./mcpbench        (the engine in this process: its ws and store)
+//
+// Built only with the tag `engine` (it links libbentrix): a plain `go build ./...` leaves this program out.
 package main
 
 import (
