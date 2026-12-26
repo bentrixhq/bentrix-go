@@ -3,7 +3,7 @@
 // (env_make, env_reset, env_step), the one every language reaches.
 //
 // Build with the library's folder on the linker's path: CGO_LDFLAGS="-L<dir>" and, at run time,
-// LD_LIBRARY_PATH (or the system's equivalent). A Local is used from one goroutine at a time.
+// LD_LIBRARY_PATH (or the system's equivalent). A Local's calls are made one at a time, from any goroutine.
 package engine
 
 /*
@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"unsafe"
@@ -33,6 +34,14 @@ func (e *Error) Error() string { return e.Message }
 func lastError() error { return &Error{C.GoString(C.bx_last_error())} }
 
 func cstr(s string) *C.char { return C.CString(s) }
+
+// onOneThread runs f with this goroutine held to its thread: a failure's words (bx_last_error) are the
+// thread's it failed on, and Go moves a goroutine between two calls as it likes.
+func onOneThread(f func()) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	f()
+}
 
 func take(p *C.char) (string, error) {
 	if p == nil {
@@ -53,7 +62,8 @@ func init() { bentrix.LinkOpener = LinkOpen }
 func LinkOpen(key string) (url, token string, err error) {
 	k := cstr(key)
 	defer C.free(unsafe.Pointer(k))
-	said, err := take(C.bx_link_open(k, nil))
+	var said string
+	onOneThread(func() { said, err = take(C.bx_link_open(k, nil)) })
 	if err != nil {
 		return "", "", err
 	}
@@ -81,8 +91,30 @@ func LinkClose() {
 	}
 }
 
-// Local is an embedded Bentrix over a workspace and its recordings.
-type Local struct{ s *C.BxSession }
+// Local is an embedded Bentrix over a workspace and its recordings. The engine keeps a session to the
+// thread that opened it, and Go moves a goroutine between threads: every call is made on one thread of
+// this Local's own, whichever goroutine asks for it.
+type Local struct {
+	s    *C.BxSession
+	mu   sync.Mutex
+	work chan func()
+}
+
+// on runs f on the session's own thread and waits for it; a closed session is refused.
+func (l *Local) on(f func()) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.work == nil {
+		return &Error{"the session is closed"}
+	}
+	done := make(chan struct{})
+	l.work <- func() {
+		defer close(done)
+		f()
+	}
+	<-done
+	return nil
+}
 
 // Open opens workspace (yours when "") and its recordings (yours when ""). A window or a --serve
 // already on the workspace refuses it by name.
@@ -101,19 +133,73 @@ func Open(workspace, store string) (*Local, error) {
 	}
 	client := cstr("Go")
 	defer C.free(unsafe.Pointer(client))
-	s := C.bx_open(ws, st, client)
-	if s == nil {
-		return nil, lastError()
+	l := &Local{work: make(chan func())}
+	go func(work chan func()) {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		for f := range work {
+			f()
+		}
+	}(l.work)
+	var refused error
+	if err := l.on(func() {
+		if l.s = C.bx_open(ws, st, client); l.s == nil {
+			refused = lastError()
+		}
+	}); err != nil {
+		return nil, err
 	}
-	return &Local{s}, nil
+	if refused != nil {
+		l.Close()
+		return nil, refused
+	}
+	return l, nil
 }
 
 // Close persists the workspace and lets it go.
 func (l *Local) Close() {
-	if l.s != nil {
-		C.bx_close(l.s)
-		l.s = nil
+	_ = l.on(func() {
+		if l.s != nil {
+			C.bx_close(l.s)
+			l.s = nil
+		}
+	})
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.work != nil {
+		close(l.work)
+		l.work = nil
 	}
+}
+
+// ask makes one call answering text on the session's thread and reads its JSON object.
+func (l *Local) ask(call func() *C.char) (map[string]any, error) {
+	var text string
+	var err error
+	if closed := l.on(func() { text, err = take(call()) }); closed != nil {
+		return nil, closed
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// do makes one call answering 0 for done on the session's thread.
+func (l *Local) do(call func() C.int) error {
+	var err error
+	if closed := l.on(func() {
+		if call() != 0 {
+			err = lastError()
+		}
+	}); closed != nil {
+		return closed
+	}
+	return err
 }
 
 // Call calls one tool by name with args (any JSON-able value; nil for none) and decodes its answer.
@@ -129,36 +215,26 @@ func (l *Local) Call(tool string, args any) (map[string]any, error) {
 	}
 	t := cstr(tool)
 	defer C.free(unsafe.Pointer(t))
-	text, err := take(C.bx_call(l.s, t, a))
-	if err != nil {
-		return nil, err
-	}
-	var out map[string]any
-	return out, json.Unmarshal([]byte(text), &out)
+	return l.ask(func() *C.char { return C.bx_call(l.s, t, a) })
 }
 
-// Read reads one resource by its catalogue name, its template's variables.
+// Read reads one resource by its catalogue name, its template's variables (nil for none).
 func (l *Local) Read(resource string, vars map[string]string) (map[string]any, error) {
+	if vars == nil {
+		vars = map[string]string{}
+	}
 	raw, _ := json.Marshal(vars)
 	r, v := cstr(resource), cstr(string(raw))
 	defer C.free(unsafe.Pointer(r))
 	defer C.free(unsafe.Pointer(v))
-	text, err := take(C.bx_read(l.s, r, v))
-	if err != nil {
-		return nil, err
-	}
-	var out map[string]any
-	return out, json.Unmarshal([]byte(text), &out)
+	return l.ask(func() *C.char { return C.bx_read(l.s, r, v) })
 }
 
 // Arm arms a workbench's engine (its venue over its recording).
 func (l *Local) Arm(bench string) error {
 	b := cstr(bench)
 	defer C.free(unsafe.Pointer(b))
-	if C.bx_arm(l.s, b, 20000) != 0 {
-		return lastError()
-	}
-	return nil
+	return l.do(func() C.int { return C.bx_arm(l.s, b, 20000) })
 }
 
 // Advance advances a workbench to toMs on its clock, as Play would; where it stands.
@@ -166,8 +242,8 @@ func (l *Local) Advance(bench string, toMs int64) (int64, error) {
 	b := cstr(bench)
 	defer C.free(unsafe.Pointer(b))
 	var reached C.int64_t
-	if C.bx_advance(l.s, b, C.int64_t(toMs), &reached) != 0 {
-		return 0, lastError()
+	if err := l.do(func() C.int { return C.bx_advance(l.s, b, C.int64_t(toMs), &reached) }); err != nil {
+		return 0, err
 	}
 	return int64(reached), nil
 }
@@ -214,8 +290,14 @@ func MakeTape(directory string) (string, string, error) {
 	d := cstr(directory)
 	defer C.free(unsafe.Pointer(d))
 	var ws, st *C.char
-	if C.bx_make_tape(d, &ws, &st) != 0 {
-		return "", "", lastError()
+	var err error
+	onOneThread(func() {
+		if C.bx_make_tape(d, &ws, &st) != 0 {
+			err = lastError()
+		}
+	})
+	if err != nil {
+		return "", "", err
 	}
 	w, _ := take(ws)
 	s, _ := take(st)
